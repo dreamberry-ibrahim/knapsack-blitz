@@ -56,22 +56,37 @@ def _subset_sums(items):
     return sums
 
 
-def meet_middle(cap, items):
-    """Exact for small n: enumerate both halves, bisect the Pareto frontier."""
-    half = len(items) // 2
-    left = _subset_sums(items[:half])
-    right = _subset_sums(items[half:])
-    right.sort()
+def _frontier(sums, cap):
+    """Pareto frontier of subset sums weighing at most cap, as two parallel
+    lists: weights ascending, best values strictly increasing. A pair is
+    dropped when another pair weighs no more and is worth at least as much:
+    swapping the dropped pair for the one that beats it never hurts a
+    solution, so the frontier alone decides the optimum. Pairs over cap are
+    dropped for the same reason — they can pair with nothing."""
+    sums.sort()
     ws = []
     best = []
     top = -1
-    for w, v in right:
+    for w, v in sums:
+        if w > cap:
+            break
         if v > top:
             ws.append(w)
             best.append(v)
             top = v
+    return ws, best
+
+
+def meet_middle(cap, items):
+    """Exact for small n: enumerate both halves, bisect the Pareto frontier."""
+    half = len(items) // 2
+    ws, best = _frontier(_subset_sums(items[half:]), cap)
+    # The left half is scanned raw on purpose: pruning it to its frontier
+    # too was tried and rejected — it costs a sort of all 2^(n/2) sums,
+    # while a bisect over the right frontier is already cheap, so the sort
+    # never earned its keep on either structured or unstructured halves.
     ans = 0
-    for w, v in left:
+    for w, v in _subset_sums(items[:half]):
         room = cap - w
         if room < 0:
             continue
@@ -144,17 +159,28 @@ def _reduce_by_value(total, items):
 
 def solve_case(cap, items):
     # Usable items only: heavier than the capacity is never taken, and a
-    # value of 0 never raises the answer.
-    usable = [(wi, vi) for wi, vi in items if wi <= cap and vi > 0]
+    # value of 0 never raises the answer. A weightless item with value is
+    # always taken, so its value is banked up front and the item itself
+    # stays out of the methods — the by-weight reduction divides by the
+    # weight and would crash on it.
+    banked = 0
+    usable = []
+    for wi, vi in items:
+        if vi <= 0 or wi > cap:
+            continue
+        if wi == 0:
+            banked += vi
+        else:
+            usable.append((wi, vi))
     if not usable:
-        return 0
+        return banked
     sum_w = 0
     sum_v = 0
     for wi, vi in usable:
         sum_w += wi
         sum_v += vi
     if sum_w <= cap:
-        return sum_v
+        return banked + sum_v
     n = len(usable)
 
     cap_items = _reduce_by_weight(cap, usable)
@@ -172,17 +198,25 @@ def solve_case(cap, items):
     if best_cost > 6_000_000:
         # No cheap bound (the brief promises one always holds): the frontier
         # method is exact and, on anything structured, fast.
-        return pareto(cap, usable)
+        return banked + pareto(cap, usable)
     if choice == "cap":
-        return dp_capacity(cap, cap_items)
+        return banked + dp_capacity(cap, cap_items)
     if choice == "val":
-        return dp_value(cap, val_items)
-    return meet_middle(cap, usable)
+        return banked + dp_value(cap, val_items)
+    return banked + meet_middle(cap, usable)
 
 
 def main():
-    names = os.listdir("/input")
-    name = names[0]
+    # Pick the input file deterministically. listdir order is arbitrary, and
+    # a stray second entry — a note file, a subdirectory — must not be read
+    # as the test data: consider regular files only, in name order, and
+    # prefer the "*.in" file the runner contract promises.
+    entries = sorted(
+        entry
+        for entry in os.listdir("/input")
+        if os.path.isfile(os.path.join("/input", entry))
+    )
+    name = next((entry for entry in entries if entry.endswith(".in")), entries[0])
     with open(os.path.join("/input", name), "rb") as fh:
         nums = list(map(int, fh.read().split()))
     pos = 0
